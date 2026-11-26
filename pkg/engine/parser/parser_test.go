@@ -61,7 +61,7 @@ func TestParse404KeepsStructuredLinksButSkipsUnstructuredBodyScrape(t *testing.T
 	require.NoError(t, err)
 
 	t.Run("keeps relative HTML link", func(t *testing.T) {
-		body := `<html><a href="../valid">valid</a><p>static/chunks/missing.js</p></html>`
+		body := `<html><a href="../valid">valid</a><script src="../asset.js"></script><script>const chunk = "static/chunks/missing.js"</script></html>`
 		reader, err := goquery.NewDocumentFromReader(strings.NewReader(body))
 		require.NoError(t, err)
 		resp := &navigation.Response{
@@ -78,8 +78,39 @@ func TestParse404KeepsStructuredLinksButSkipsUnstructuredBodyScrape(t *testing.T
 		p.InitWithOptions(&Options{ScrapeJSResponses: true})
 
 		requests := p.ParseResponse(resp)
-		require.Len(t, requests, 1)
-		require.Equal(t, "http://example.com/valid", requests[0].URL)
+		require.Len(t, requests, 2)
+		require.ElementsMatch(t, []string{
+			"http://example.com/valid",
+			"http://example.com/asset.js",
+		}, []string{requests[0].URL, requests[1].URL})
+	})
+
+	t.Run("keeps normal relative script endpoints on successful responses", func(t *testing.T) {
+		body := `<html><script>fetch("../api/search")</script></html>`
+		reader, err := goquery.NewDocumentFromReader(strings.NewReader(body))
+		require.NoError(t, err)
+		resp := &navigation.Response{
+			Resp: &http.Response{
+				Request:    &http.Request{URL: pageURL.URL},
+				Header:     http.Header{"Content-Type": []string{"text/html"}},
+				StatusCode: http.StatusOK,
+			},
+			Body:       body,
+			Reader:     reader,
+			StatusCode: http.StatusOK,
+		}
+		p := NewResponseParser()
+		p.InitWithOptions(&Options{ScrapeJSResponses: true})
+
+		requests := p.ParseResponse(resp)
+		found := false
+		for _, request := range requests {
+			if request.URL == "http://example.com/api/search" {
+				found = true
+				break
+			}
+		}
+		require.True(t, found, "expected the relative script endpoint to be retained")
 	})
 
 	t.Run("does not mine an echoed JSON error URL", func(t *testing.T) {

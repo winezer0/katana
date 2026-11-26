@@ -46,6 +46,9 @@ func (p *Parser) InitWithOptions(options *Options) {
 
 // scriptContentJsluiceParser parses script content endpoints using jsluice from response
 func scriptContentJsluiceParser(resp *navigation.Response) (navigationRequests []*navigation.Request) {
+	if isErrorResponse(resp) || resp.Reader == nil || resp.Resp == nil || resp.Resp.Request == nil || resp.Resp.Request.URL == nil {
+		return
+	}
 	resp.Reader.Find("script").Each(func(i int, item *goquery.Selection) {
 		text := item.Text()
 		if text == "" {
@@ -62,6 +65,9 @@ func scriptContentJsluiceParser(resp *navigation.Response) (navigationRequests [
 
 // scriptJSFileJsluiceParser parses endpoints using jsluice from js file pages
 func scriptJSFileJsluiceParser(resp *navigation.Response) (navigationRequests []*navigation.Request) {
+	if isErrorResponse(resp) || resp.Resp == nil || resp.Resp.Request == nil || resp.Resp.Request.URL == nil {
+		return
+	}
 	// Only process javascript file based on path or content type.
 	// CSS is skipped first: jsluice finds nothing in it and its JS parser blows up on large stylesheets.
 	// A .css path wins over a JavaScript content type, including a mislabeled stylesheet.

@@ -97,6 +97,17 @@ func (p *Parser) ParseResponse(resp *navigation.Response) (navigationRequests []
 	return
 }
 
+func isErrorResponse(resp *navigation.Response) bool {
+	if resp == nil {
+		return true
+	}
+	statusCode := resp.StatusCode
+	if statusCode == 0 && resp.Resp != nil {
+		statusCode = resp.Resp.StatusCode
+	}
+	return statusCode >= http.StatusBadRequest
+}
+
 // appendFiltered filters navigation requests and appends valid ones to the slice
 func appendFiltered(existing []*navigation.Request, new []*navigation.Request) []*navigation.Request {
 	for _, req := range new {
@@ -1129,6 +1140,9 @@ func bodyHtmxAttrParser(resp *navigation.Response) (navigationRequests []*naviga
 
 // scriptContentRegexParser parses script content endpoints from response
 func scriptContentRegexParser(resp *navigation.Response) (navigationRequests []*navigation.Request) {
+	if isErrorResponse(resp) || resp.Reader == nil || resp.Resp == nil || resp.Resp.Request == nil || resp.Resp.Request.URL == nil {
+		return
+	}
 	resp.Reader.Find("script").Each(func(i int, item *goquery.Selection) {
 		text := item.Text()
 		if text == "" {
@@ -1145,6 +1159,9 @@ func scriptContentRegexParser(resp *navigation.Response) (navigationRequests []*
 
 // scriptJSFileRegexParser parses relative endpoints from js file pages
 func scriptJSFileRegexParser(resp *navigation.Response) (navigationRequests []*navigation.Request) {
+	if isErrorResponse(resp) || resp.Resp == nil || resp.Resp.Request == nil || resp.Resp.Request.URL == nil {
+		return
+	}
 	// Only process javascript file based on path or content type
 	// CSS, JS are supported for relative endpoint extraction.
 	contentType := resp.Resp.Header.Get("Content-Type")
@@ -1312,7 +1329,7 @@ func bodyScrapeEndpointsParser(resp *navigation.Response) (navigationRequests []
 	// Error pages often echo the requested URL or repeat fallback asset paths.
 	// The typed DOM parsers still process links on these responses, while this
 	// unstructured text scrape is skipped to avoid recursively extending them.
-	if resp == nil || resp.StatusCode >= http.StatusBadRequest {
+	if isErrorResponse(resp) {
 		return
 	}
 
