@@ -136,3 +136,8 @@ func TestExtractEndpointsUnescapesJSONSlashes(t *testing.T) {
 	assert.ElementsMatch(t, []string{"http://example.com/a/x.html", "/a/rel.html"}, ExtractBodyEndpoints(data))
 	assert.ElementsMatch(t, []string{"http://example.com/a/x.html", "/a/rel.html"}, ExtractRelativeEndpoints(data))
 }
+
+func TestExtractBodyEndpointsNuxt404URLReflection(t *testing.T) {
+	data := `{"error":true,"url":"http://127.0.0.1:18731/_nuxt/builds/meta/EXPR.json","statusCode":404}`
+	assert.Equal(t, []string{"http://127.0.0.1:18731/_nuxt/builds/meta/EXPR.json"}, ExtractBodyEndpoints(data))
+}
