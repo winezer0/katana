@@ -1309,6 +1309,13 @@ const sniffLen = 512
 
 // bodyScrapeEndpointsParser parses scraped URLs from HTML body
 func bodyScrapeEndpointsParser(resp *navigation.Response) (navigationRequests []*navigation.Request) {
+	// Error pages often echo the requested URL or repeat fallback asset paths.
+	// The typed DOM parsers still process links on these responses, while this
+	// unstructured text scrape is skipped to avoid recursively extending them.
+	if resp == nil || resp.StatusCode >= http.StatusBadRequest {
+		return
+	}
+
 	// Only scrape TEXTUAL bodies. pageBodyRegex matches `./x` and `../x`,
 	// which occur by chance in binary data: a 260KB PNG yields "./6" from its
 	// pixel bytes, that resolves against the image's own URL, and the crawler

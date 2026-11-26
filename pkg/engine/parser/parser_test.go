@@ -56,6 +56,53 @@ func TestHeaderParsers(t *testing.T) {
 	})
 }
 
+func TestParse404KeepsStructuredLinksButSkipsUnstructuredBodyScrape(t *testing.T) {
+	pageURL, err := urlutil.Parse("http://example.com/missing/page")
+	require.NoError(t, err)
+
+	t.Run("keeps relative HTML link", func(t *testing.T) {
+		body := `<html><a href="../valid">valid</a><p>static/chunks/missing.js</p></html>`
+		reader, err := goquery.NewDocumentFromReader(strings.NewReader(body))
+		require.NoError(t, err)
+		resp := &navigation.Response{
+			Resp: &http.Response{
+				Request:    &http.Request{URL: pageURL.URL},
+				Header:     http.Header{"Content-Type": []string{"text/html"}},
+				StatusCode: http.StatusNotFound,
+			},
+			Body:       body,
+			Reader:     reader,
+			StatusCode: http.StatusNotFound,
+		}
+		p := NewResponseParser()
+		p.InitWithOptions(&Options{ScrapeJSResponses: true})
+
+		requests := p.ParseResponse(resp)
+		require.Len(t, requests, 1)
+		require.Equal(t, "http://example.com/valid", requests[0].URL)
+	})
+
+	t.Run("does not mine an echoed JSON error URL", func(t *testing.T) {
+		body := `{"error":true,"url":"http://127.0.0.1:18731/_nuxt/builds/meta/EXPR.json","statusCode":404}`
+		reader, err := goquery.NewDocumentFromReader(strings.NewReader(body))
+		require.NoError(t, err)
+		resp := &navigation.Response{
+			Resp: &http.Response{
+				Request:    &http.Request{URL: pageURL.URL},
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				StatusCode: http.StatusNotFound,
+			},
+			Body:       body,
+			Reader:     reader,
+			StatusCode: http.StatusNotFound,
+		}
+		p := NewResponseParser()
+		p.InitWithOptions(&Options{ScrapeJSResponses: true})
+
+		require.Empty(t, p.ParseResponse(resp))
+	})
+}
+
 func TestBodyParsers(t *testing.T) {
 	parsed, _ := urlutil.Parse("https://security-crawl-maze.app/html/body/xyz/")
 
