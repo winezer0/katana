@@ -15,20 +15,44 @@ on:
 permissions:
   contents: write
 
+env:
+  UPX_VERSION: 5.3.1
+
 jobs:
+  test:
+    name: Test Go packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Go tests
+        run: go test ./...
+
   build:
     name: Build ${{ matrix.asset }}
+    needs: test
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+      UPX_ASSET: ${{ matrix.upx_asset }}
+      UPX_SHA256: ${{ matrix.upx_sha256 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             asset: katana-windows-amd64.zip
+            upx_asset: upx-5.3.1-win64.zip
+            upx_sha256: 9ff51d1646153b33e8c595b02a4f042fe76be6e7f0abcb752918373ac1f9af04
           - os: ubuntu-latest
             asset: katana-linux-amd64.tar.gz
+            upx_asset: upx-5.3.1-amd64_linux.tar.xz
+            upx_sha256: a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad
 
     steps:
       - uses: actions/checkout@v4
@@ -49,7 +73,28 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path bin | Out-Null
           go build -trimpath -buildvcs=true -ldflags "-s -w -X main.version=$env:VERSION" -o bin/katana.exe ./cmd/katana
-          Compress-Archive -LiteralPath bin/katana.exe -DestinationPath katana-windows-amd64.zip
+
+      - name: Install UPX (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP $env:UPX_ASSET
+          $url = "https://github.com/upx/upx/releases/download/v$env:UPX_VERSION/$env:UPX_ASSET"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $env:UPX_SHA256) {
+            throw "UPX archive SHA-256 mismatch: $actualHash"
+          }
+          $extractPath = Join-Path $env:RUNNER_TEMP 'upx'
+          Expand-Archive -LiteralPath $archive -DestinationPath $extractPath -Force
+          $upxDirectory = Join-Path $extractPath "upx-$env:UPX_VERSION-win64"
+          $upx = Join-Path $upxDirectory 'upx.exe'
+          if (-not (Test-Path -LiteralPath $upx)) {
+            throw "UPX executable not found: $upx"
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $upxDirectory
+          & $upx --version
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to run UPX' }
 
       - name: Build Linux binary
         if: runner.os == 'Linux'
@@ -59,7 +104,72 @@ jobs:
         run: |
           mkdir -p bin
           go build -trimpath -buildvcs=true -ldflags "-s -w -X main.version=${VERSION}" -o bin/katana ./cmd/katana
-          tar -C bin -czf katana-linux-amd64.tar.gz katana
+
+      - name: Install UPX (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/$UPX_ASSET"
+          url="https://github.com/upx/upx/releases/download/v${UPX_VERSION}/${UPX_ASSET}"
+          curl --fail --location --silent --show-error "$url" --output "$archive"
+          echo "${UPX_SHA256}  ${archive}" | sha256sum --check
+          extract_path="$RUNNER_TEMP/upx"
+          mkdir -p "$extract_path"
+          tar -xJf "$archive" -C "$extract_path"
+          upx_directory="$extract_path/upx-${UPX_VERSION}-amd64_linux"
+          test -x "$upx_directory/upx"
+          echo "$upx_directory" >> "$GITHUB_PATH"
+          "$upx_directory/upx" --version
+
+      - name: Compress and test Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $binary = 'bin/katana.exe'
+          $originalSize = (Get-Item -LiteralPath $binary).Length
+          & upx --best --lzma $binary
+          if ($LASTEXITCODE -ne 0) { throw 'UPX compression failed' }
+          & upx -t $binary
+          if ($LASTEXITCODE -ne 0) { throw 'UPX integrity test failed' }
+          $compressedSize = (Get-Item -LiteralPath $binary).Length
+          if ($compressedSize -ge $originalSize) {
+            throw "UPX did not reduce the binary size ($originalSize -> $compressedSize bytes)"
+          }
+          $versionOutput = & ".\$binary" -version
+          if ($LASTEXITCODE -ne 0) { throw 'Compressed Katana failed to start' }
+          $versionText = $versionOutput -join ' '
+          if ($versionText -notmatch [regex]::Escape($env:VERSION)) {
+            throw "Compressed Katana returned an unexpected version: $versionText"
+          }
+          Write-Output "Compressed binary passed startup test: $versionText"
+
+      - name: Compress and test Linux binary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          original_size=$(stat -c%s bin/katana)
+          upx --best --lzma bin/katana
+          upx -t bin/katana
+          compressed_size=$(stat -c%s bin/katana)
+          if (( compressed_size >= original_size )); then
+            echo "UPX did not reduce the binary size (${original_size} -> ${compressed_size} bytes)" >&2
+            exit 1
+          fi
+          version_output=$(./bin/katana -version)
+          [[ "$version_output" == "$VERSION (commit "* ]]
+          printf 'Compressed binary passed startup test: %s\n' "$version_output"
+
+      - name: Package Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -LiteralPath bin/katana.exe -DestinationPath katana-windows-amd64.zip
+
+      - name: Package Linux binary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: tar -C bin -czf katana-linux-amd64.tar.gz katana
 
       - uses: actions/upload-artifact@v4
         with:
